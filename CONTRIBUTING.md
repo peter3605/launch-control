@@ -36,6 +36,7 @@ What the suite covers today:
 | `tests/test_doctor.py` | `doctor.py`'s comparison of an existing board with `board.json`: a `yourTurn` view still filtering on Type, a missing property, a lost option, a wrong sort and a mis-scoped road each fail with their fix, and a matching board passes - on `test_init.py`'s fixtures |
 | `tests/test_ids.py` | `ids.py`, the board reads that replaced metered queries: `find`, `next` per sequence, `dependents` across projects and URL forms, `prefix-free`, and the refusal to answer from a view not read to its last page |
 | `tests/test_mutation_guard.py` | That `test_mine.py`, `test_init.py`, `test_plan.py`, `test_doctor.py` and `test_ids.py` would actually go red if what they pin broke. A mutation that slips through fails here |
+| `tests/test_view_fields.py` | The view reads whose rows land in context name their fields with `filter_properties`, every field named is a `board.json` property, and the large reads that feed `ids.py`, `mine.py` or `doctor.py` still ask for every property and say why (LC-31) |
 | `tests/test_version_sync.py` | The version check, demonstrated failing and passing |
 | `tests/test_setup.py` | `setup.sh` parses under bash 3.2, and its dry run writes nothing |
 | `tests/test_hooks.py` | The Stop hook nudges once per bound story and never on an empty binding (what `/lc:release` leaves), both hooks parse under `/bin/bash`, and the README Commands table lists every skill |

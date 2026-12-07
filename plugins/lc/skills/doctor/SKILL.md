@@ -12,10 +12,10 @@ If the user passed a repo path, check that repo instead of this one: use its `.c
 
 1. Read `.claude/launch-control.json`. Note which of the ten `views` keys are present — `ready`, `inProgress`, `inReview`, `waitingExternal`, `yourTurn`, `board`, `dependents`, `road`, `next`, `open`.
 2. Query each present view in **view mode**, never SQL mode (SQL is billed).
-   - For the seven shared views, one page is enough: set `page_size` to 1. Only whether it resolves is checked.
-   - Read `next` in full (it is small: this project's Ready stories). Every row must carry this prefix and be Ready.
+   - For the seven shared views, one page is enough: set `page_size` to 1 and `filter_properties` to `["Story ID"]`. Only whether it resolves is checked, so nothing else of the row is worth its 2,900 characters.
+   - Read `next` in full (it is small: this project's Ready stories), with `filter_properties` set to `["Story ID", "Status"]` and the same list on every follow-up page - the two fields the check reads. Every row must carry this prefix and be Ready.
    - Read `open` in full, every page (this project's stories that are not Done). Every row must carry this prefix, and none may be Done.
-   - Page `road` to the end with `start_cursor` until `has_more` is false. The duplicate check needs every row, Done ones included - this is one of the reads that must not move to `open`.
+   - Page `road` to the end with `start_cursor` until `has_more` is false. The duplicate check needs every row, Done ones included - this is one of the reads that must not move to `open`. Read it with every property and no `filter_properties`: in full, this view is large enough to be saved to a file that `doctor.py` reads for free, while a slimmed read comes back inline and every row would have to be re-typed for the script.
 3. Write a JSON file in your scratchpad, keyed by view name, describing the results. Each value is one page or a list of pages, and each page is exactly one of:
    - `{"error": "<the error text>"}` — the query failed.
    - `{"file": "<path>"}` — the tool saved the result to disk because it was large. Use that path.
