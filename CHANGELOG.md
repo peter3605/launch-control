@@ -17,6 +17,20 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
+## 0.18.0 — 2026-12-09
+
+**`/lc:doctor` holds the text every session loads to what the plugin does not already say.** (LC-33)
+
+- **Why.** Each repo's CLAUDE.md carried a hand-written Launch Control section of
+  about 2,900 characters, 4,900 in one repo: a command table and general rules that the
+  plugin's skills and SessionStart hook already carry. It loaded into every session,
+  board or not. Notices in `launch-control.local.json` also repeated passages from the
+  same repo's `git.notes`, which `/lc:done` reads anyway, and the copies drifted.
+- **New check: CLAUDE.md.** A Launch Control section longer than 15 lines fails. The
+  section runs from its heading to the next heading at the same level or a `---` rule.
+- **New check: notices.** A notice, shared or local, that shares a run of eight words
+  with `git.notes` fails: that is a pasted copy. A paraphrase of the same subject passes.
+
 ## 0.17.1 — 2026-12-09
 
 **`/lc:doctor` reads the board's views again.** (LC-34)

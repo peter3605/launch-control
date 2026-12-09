@@ -413,5 +413,98 @@ class BoardSchema(unittest.TestCase):
         self.assertEqual(PROJECT_PAGE, f"https://www.notion.so/{config()['projectPageId']}")
 
 
+def local_doctor(tmp, cfg=None, local=None, claude_md=None):
+    """--local-only against a repo holding these files: no board, no git."""
+    repo = os.path.join(tmp, "repo")
+    os.makedirs(os.path.join(repo, ".claude"), exist_ok=True)
+    with open(os.path.join(repo, ".claude", "launch-control.json"), "w") as f:
+        json.dump(cfg if cfg is not None else config(), f)
+    if local is not None:
+        with open(os.path.join(repo, ".claude", "launch-control.local.json"), "w") as f:
+            json.dump(local, f)
+    if claude_md is not None:
+        with open(os.path.join(repo, "CLAUDE.md"), "w") as f:
+            f.write(claude_md)
+    return subprocess.run([sys.executable, "-B", DOCTOR, "--repo", repo, "--local-only"],
+                          capture_output=True, text=True, timeout=60)
+
+
+NOTES = ("Merging to main deploys to production. Never merge from a session - push the branch, "
+         "open the PR, wait for CI, then stop with the story In Review.")
+
+
+def section(body_lines):
+    return "\n".join(["# app", "", "## Launch Control - work is tracked in Notion", ""]
+                     + [f"line {i}" for i in range(body_lines)]
+                     + ["", "---", "", "## Deployment", "", *["unrelated"] * 40, ""])
+
+
+class StandingText(unittest.TestCase):
+    """LC-33: the text every session loads says only what the plugin does not."""
+
+    def cfg(self, notice=None):
+        c = dict(config(), git={"enabled": False, "notes": NOTES})
+        if notice is not None:
+            c["notice"] = notice
+        return c
+
+    def test_a_local_notice_pasted_from_git_notes_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, self.cfg(), local={"notice": "**Careful.** " + NOTES[:90]})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(fails(r), ['launch-control.local.json notice repeats git.notes '
+                                    '("merging to main deploys to production never merge...")'
+                                    ' - keep it in one of the two'])
+
+    def test_the_shared_notice_is_held_to_it_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, self.cfg(notice=NOTES))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(len(fails(r)), 1)
+        self.assertIn("launch-control.json notice repeats git.notes", fails(r)[0])
+
+    def test_a_notice_on_the_same_subject_in_other_words_passes(self):
+        """Seven shared words are a coincidence of subject; only a pasted run of eight fails."""
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, self.cfg(), local={"notice": "Merging to main deploys to production, so "
+                                                               "/lc:done stops at a green PR."})
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ok    no notice repeats git.notes", r.stdout)
+
+    def test_a_section_at_the_limit_passes_and_one_over_fails(self):
+        # Heading, blank line, then body: 2 + 13 is exactly 15.
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, claude_md=section(13))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ok    CLAUDE.md's Launch Control section is 15 lines", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, claude_md=section(14))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(len(fails(r)), 1)
+        self.assertIn("CLAUDE.md's Launch Control section (line 3) is 16 lines, over 15", fails(r)[0])
+
+    def test_subsections_count_and_the_next_peer_heading_ends_it(self):
+        md = "\n".join(["# app", "## Launch Control", "### The loop", *["x"] * 12, "### Rules", "y",
+                        "## Hosting", *["z"] * 30])
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, claude_md=md)
+        self.assertIn("is 16 lines, over 15", r.stdout)
+
+    def test_a_heading_inside_a_code_fence_does_not_end_the_section(self):
+        md = "\n".join(["## Launch Control", "```", "## not a heading", *["x"] * 12, "```", "## Next"])
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, claude_md=md)
+        self.assertIn("is 16 lines, over 15", r.stdout)
+
+    def test_no_claude_md_or_no_section_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp)
+        self.assertIn("ok    no Launch Control section in CLAUDE.md", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = local_doctor(tmp, claude_md="# app\n\nOnly the orchestrator touches Launch Control.\n")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ok    no Launch Control section in CLAUDE.md", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
