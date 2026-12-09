@@ -6,6 +6,8 @@
     ids.py next       PAGE... --prefix P [--backlog]  the next free ID in a sequence
     ids.py dependents PAGE... --url PAGE_URL       rows whose Blocked by holds PAGE_URL
     ids.py prefix-free PAGE... --prefix P          is a prefix unused board-wide?
+    ids.py remember   PAGE...                      only record the rows in the story index
+    ids.py resolve    --id ID                      the page URL the index holds for ID
 
 Why this exists: Notion's free plan meters SQL and rows-mode queries out of one
 workspace allowance, and view mode not at all. So every board read the commands
@@ -34,14 +36,44 @@ checked loudly: a --row count that differs from COUNT, a URL with no page id, a
 blocker that is not a Notion URL or a HAS_MORE that is not true/false is a FAIL,
 never an answer. The whole read may be inline, with no PAGE files at all.
 
+The story index (LC-34). Every read above also records each row's Story ID and
+page URL in a local index, so that /lc:start and /lc:release can turn an ID into
+a page with `resolve` and a notion-fetch, without loading notion-query-data-sources
+at all - its schema alone is about 12k tokens of every session that loads it.
+
+    Where:  <git common dir>/lc-story-index.json - inside .git, so it can never be
+            committed and needs no .gitignore line in any repo, and every worktree
+            of the repo shares it. LC_STORY_INDEX overrides the path. Outside a git
+            repo there is no index: `resolve` misses and the caller reads the view.
+    Trust:  none. An entry is a hint, and the caller fetches the page and checks the
+            page's own Story ID before using it. How each change to the board is
+            survived:
+              added       not in the index yet: `resolve` misses, the caller reads
+                          the view, and that read records it.
+              renumbered  the fetched page's Story ID differs: the caller reads the
+                          view. A read that sees the page under its new ID drops
+                          every other ID that pointed at the same page.
+              moved       a Notion page keeps its id when it moves, so the URL
+                          still fetches; the caller checks the page's parent is
+                          still the Stories data source.
+              deleted     the fetch fails or shows the page in the trash: the
+                          caller reads the view, and a complete `find` that says
+                          NOT FOUND drops the ID.
+    Failure: recording is best-effort. An index that cannot be read or written is
+            a warning on stderr, never a failed command: the view read it rides on
+            already answered.
+
 Exit codes: 0 answered; 1 a failure or a negative answer (not found, taken, no
-next ID because the read was incomplete); 2 a Story ID on more than one row.
+next ID because the read was incomplete); 2 a Story ID on more than one row;
+3 `resolve` has no entry for the ID - read the view instead.
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -161,6 +193,108 @@ def seq(story_id, prefix, backlog):
     return int(m.group(1)) if m else None
 
 
+INDEX_NAME = "lc-story-index.json"
+
+
+def index_path():
+    """Where the index lives, or None when there is nowhere to keep one."""
+    env = os.environ.get("LC_STORY_INDEX")
+    if env:
+        return env
+    try:
+        out = subprocess.run(["git", "rev-parse", "--git-common-dir"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    d = out.stdout.strip()
+    # Relative to the working directory when it is not absolute (older git).
+    return os.path.join(os.path.abspath(d), INDEX_NAME) if out.returncode == 0 and d else None
+
+
+def warn(msg):
+    print(f"warn  story index: {msg}", file=sys.stderr)
+
+
+def load_index(path):
+    """The index's entries, {Story ID: {"url", "status"}}. A missing file is an
+    empty index; an unreadable one is too, with a warning, because it is only a
+    hint and the next read rewrites it."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        warn(f"ignoring unreadable {path} ({e})")
+        return {}
+    stories = data.get("stories") if isinstance(data, dict) else None
+    if not isinstance(stories, dict):
+        warn(f"ignoring {path}: no `stories` object")
+        return {}
+    return {k: v for k, v in stories.items()
+            if isinstance(k, str) and isinstance(v, dict) and page_id(str(v.get("url") or ""))}
+
+
+def save_index(path, stories):
+    d = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".lc-story-index.", dir=d)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"version": 1, "stories": stories}, f, indent=1, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)  # atomic: a reader sees the old index or the new one
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def record(rows, drop=()):
+    """Fold one read's rows into the index. A row's page under a new ID drops the
+    IDs that pointed at that page before (a renumber). An ID on two rows is not
+    recorded at all: there is no one page to send it to. IDs in `drop` are removed."""
+    path = index_path()
+    if not path:
+        return
+    try:
+        stories = load_index(path)
+        ids = [r["id"] for r in rows if r["id"]]
+        for r in rows:
+            sid, pid = r["id"], page_id(r["url"])
+            if not sid or not pid:
+                continue
+            for other in [k for k, v in stories.items() if k != sid and page_id(v["url"]) == pid]:
+                del stories[other]
+            if ids.count(sid) > 1:
+                stories.pop(sid, None)
+            else:
+                stories[sid] = {"url": r["url"], "status": r["status"]}
+        for sid in drop:
+            stories.pop(sid, None)
+        save_index(path, stories)
+    except OSError as e:
+        warn(f"not updated ({e})")
+
+
+def cmd_resolve(args):
+    path = index_path()
+    entry = load_index(path).get(args.id) if path else None
+    if not entry:
+        where = path or "no git repo here, so no index"
+        print(f"MISS  {args.id} is not in the story index ({where}) - read the view")
+        return 3
+    # The status is as of the read that recorded it: the caller fetches the page
+    # for the live one, and for the Story ID that proves the entry still holds.
+    print(f"{args.id}\t{entry.get('status') or '-'}\t{entry['url']}")
+    return 0
+
+
+def cmd_remember(rows, args):
+    return 0
+
+
 def cmd_list(rows, args):
     for r in rows:
         print("\t".join([r["id"] or "-", r["status"] or "-", r["url"] or "-",
@@ -178,6 +312,7 @@ def cmd_find(rows, args):
     if not hits:
         # Only a complete read can say "not there".
         need_complete(args.complete, f"saying {args.id} does not exist")
+        args.drop = (args.id,)
         print(f"NOT FOUND  {args.id}")
         return 1
     r = hits[0]
@@ -221,7 +356,8 @@ def cmd_prefix_free(rows, args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "find", "next", "dependents", "prefix-free"):
+    sub.add_parser("resolve").add_argument("--id", required=True)
+    for name in ("list", "find", "next", "dependents", "prefix-free", "remember"):
         p = sub.add_parser(name)
         p.add_argument("pages", nargs="*", metavar="PAGE")
         p.add_argument("--inline-page", nargs=2, metavar=("COUNT", "HAS_MORE"),
@@ -237,6 +373,9 @@ def main(argv=None):
         if name == "dependents":
             p.add_argument("--url", required=True)
     args = ap.parse_args(argv)
+    if args.cmd == "resolve":
+        return cmd_resolve(args)
+    args.drop = ()
     try:
         if args.row and not args.inline_page:
             raise PageError("--row given without --inline-page COUNT HAS_MORE")
@@ -249,8 +388,10 @@ def main(argv=None):
     except PageError as e:
         print(f"FAIL  {e}")
         return 1
-    return {"list": cmd_list, "find": cmd_find, "next": cmd_next,
-            "dependents": cmd_dependents, "prefix-free": cmd_prefix_free}[args.cmd](rows, args)
+    rc = {"list": cmd_list, "find": cmd_find, "next": cmd_next, "dependents": cmd_dependents,
+          "prefix-free": cmd_prefix_free, "remember": cmd_remember}[args.cmd](rows, args)
+    record(rows, args.drop)
+    return rc
 
 
 if __name__ == "__main__":

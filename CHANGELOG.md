@@ -17,6 +17,34 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
+## 0.17.0 — 2026-12-09
+
+**`/lc:start` and `/lc:release` find their story with a `fetch`, and no longer load the
+query tool to do it.** (LC-34)
+
+- **Why.** The cost was not in any result, so it never showed in a transcript: it was
+  a tool *schema*. `notion-query-data-sources` inlines its whole filter grammar once per
+  mode, about 12k tokens, and it was loaded by every session that ran `/lc:start` - 16%
+  of the window of a session doing nothing else, measured with `/context`. A command
+  that already knows which story it wants needs only `notion-fetch` (1.6k) to read it.
+- **The story index.** Every `ids.py` read now records each row's Story ID and page URL
+  in `<git common dir>/lc-story-index.json`: inside `.git`, so it is never committed,
+  needs no `.gitignore` line, and is shared by a repo's worktrees. `/lc:next` records
+  the rows it reads with the new `ids.py remember`. Recording is best-effort: an index
+  that cannot be written is a warning, never a failed read.
+- **`ids.py resolve --id <ID>`** prints the page URL the index holds, or exits 3. `/lc:start`
+  and `/lc:release` try it first, fetch the page, and use it only if the page is still
+  in the Stories data source and its own Story ID matches. Anything else, a miss
+  included, falls back to the `views.open` read they did before, which refreshes the
+  index for next time. A renumbered page drops its old ID when a read sees it under the
+  new one; a complete `find` that says NOT FOUND drops the ID; an ID on two rows is
+  not recorded.
+- **The scope of the win.** It goes to sessions that start or release a story and do
+  not also run a query. `/lc:done` still reads the `dependents` view, so a session that
+  starts and finishes a story pays for the query schema once, at the end.
+
+---
+
 ## 0.16.0 — 2026-12-07
 
 **The view reads whose rows land in context ask only for the fields they use.** (LC-31)

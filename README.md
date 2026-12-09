@@ -339,7 +339,8 @@ yourself: `install.sh <repo> --apply` writes `scripts/release/` and, if absent,
 ```
 
 Then delete these, none of which anything else reads. Apart from the `.gitignore` lines
-below, every file Launch Control creates in a repo is under `.claude/`:
+below and the story index in `.git/lc-story-index.json`, every file Launch Control
+creates in a repo is under `.claude/`:
 
 ```
 .claude/launch-control.json           # the per-repo config
@@ -349,6 +350,7 @@ below, every file Launch Control creates in a repo is under `.claude/`:
 .claude/lc-plan/                      # /lc:plan's proposal and resume state
 .claude/lc-init/                      # /lc:init's ledger; ignores itself, so gitignore has no line for it
 .claude/_pre-plugin/                  # only if you migrated with migrate.sh
+.git/lc-story-index.json              # Story ID -> page URL, so /lc:start can skip the query
 ```
 
 And remove the four lines appended to `.gitignore`. `/lc:init` and `/lc:plan` add:
@@ -532,7 +534,7 @@ opening a PR. See [`docs/config-reference.md`](docs/config-reference.md).
 
 ## Status
 
-v0.16.0: pre-1.0, extracted from a working setup that manages five projects. The
+v0.17.0: pre-1.0, extracted from a working setup that manages five projects. The
 board is provisioned by `/lc:init`; projects on it are provisioned by `/lc:plan`.
 
 What this is *not* is a tracker for the steps inside a story. Keep those wherever
