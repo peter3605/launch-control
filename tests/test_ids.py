@@ -38,6 +38,12 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.n = 0
+        # Every read records rows in the story index; keep it out of this repo's .git.
+        self.index = os.path.join(self.tmp.name, "lc-story-index.json")
+        old = os.environ.get("LC_STORY_INDEX")
+        os.environ["LC_STORY_INDEX"] = self.index
+        self.addCleanup(lambda: os.environ.pop("LC_STORY_INDEX") if old is None
+                        else os.environ.__setitem__("LC_STORY_INDEX", old))
 
     def page(self, rows, has_more=False, saved=False):
         self.n += 1
@@ -50,8 +56,10 @@ class Base(unittest.TestCase):
             json.dump(data, f)
         return path
 
-    def run_ids(self, *argv):
-        p = subprocess.run([sys.executable, "-B", IDS, *argv], capture_output=True, text=True)
+    def run_ids(self, *argv, env=None, cwd=None):
+        p = subprocess.run([sys.executable, "-B", IDS, *argv], capture_output=True, text=True,
+                           env=env, cwd=cwd)
+        self.stderr = p.stderr
         return p.returncode, p.stdout
 
 
@@ -232,6 +240,134 @@ class InlinePage(Base):
                 self.assertEqual(code, 1, out)
                 self.assertIn(needle, out)
                 self.assertTrue(out.startswith("FAIL"), out)
+
+
+class StoryIndex(Base):
+    """LC-34: every read records Story ID -> page URL, so /lc:start and /lc:release can
+    resolve an ID with a fetch and never load notion-query-data-sources. The index is
+    a hint: each way it can be wrong must end in a miss (exit 3, read the view) or a
+    URL whose fetched Story ID the caller checks - never a failed command."""
+
+    def resolve(self, sid, **kw):
+        return self.run_ids("resolve", "--id", sid, **kw)
+
+    def test_a_read_records_and_resolve_answers(self):
+        self.run_ids("find", self.page([row("AB-1"), row("AB-2", "In Progress")]), "--id", "AB-1")
+        code, out = self.resolve("AB-2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip().split("\t"), ["AB-2", "In Progress", url("AB-2")])
+
+    def test_every_read_records_including_inline_rows_and_remember(self):
+        self.run_ids("remember", "--inline-page", "1", "false", "--row", "AB-7", "Ready", url("AB-7"), "-")
+        self.run_ids("next", self.page([row("AB-3")]), "--prefix", "AB")
+        for sid in ("AB-7", "AB-3"):
+            with self.subTest(sid=sid):
+                self.assertEqual(self.resolve(sid)[0], 0)
+
+    def test_no_index_file_is_a_miss_not_a_failure(self):
+        code, out = self.resolve("AB-1")
+        self.assertEqual(code, 3, out)
+        self.assertTrue(out.startswith("MISS"), out)
+        self.assertIn("read the view", out)
+
+    def test_an_added_story_is_a_miss_until_a_read_sees_it(self):
+        self.run_ids("list", self.page([row("AB-1")]))
+        self.assertEqual(self.resolve("AB-2")[0], 3)
+        self.run_ids("list", self.page([row("AB-1"), row("AB-2")]))
+        self.assertEqual(self.resolve("AB-2")[0], 0)
+
+    def test_a_renumbered_page_drops_its_old_id(self):
+        self.run_ids("list", self.page([row("AB-1")]))
+        moved = dict(row("AB-1"), **{"Story ID": "AB-9"})  # same page, new ID
+        self.run_ids("list", self.page([moved]))
+        self.assertEqual(self.resolve("AB-1")[0], 3)
+        code, out = self.resolve("AB-9")
+        self.assertEqual((code, out.split("\t")[2].strip()), (0, url("AB-1")))
+
+    def test_a_deleted_story_is_dropped_by_a_complete_not_found(self):
+        self.run_ids("list", self.page([row("AB-1"), row("AB-2")]))
+        code, _ = self.run_ids("find", self.page([row("AB-2")]), "--id", "AB-1")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.resolve("AB-1")[0], 3)
+        self.assertEqual(self.resolve("AB-2")[0], 0)
+
+    def test_an_incomplete_read_drops_nothing(self):
+        self.run_ids("list", self.page([row("AB-1")]))
+        self.run_ids("find", self.page([row("AB-2")], has_more=True), "--id", "AB-1")
+        self.assertEqual(self.resolve("AB-1")[0], 0)
+
+    def test_a_duplicate_id_is_not_recorded(self):
+        twin = dict(row("AB-1"), url=url("AB-1-twin"))
+        code, _ = self.run_ids("find", self.page([row("AB-1"), twin]), "--id", "AB-1")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.resolve("AB-1")[0], 3)
+
+    def test_a_corrupt_index_is_a_miss_and_the_next_read_repairs_it(self):
+        with open(self.index, "w") as f:
+            f.write('{"stories": {"AB-1": ')
+        code, out = self.resolve("AB-1")
+        self.assertEqual(code, 3, out)
+        self.assertIn("unreadable", self.stderr)
+        self.run_ids("list", self.page([row("AB-1")]))
+        self.assertEqual(self.resolve("AB-1")[0], 0)
+
+    def test_an_entry_without_a_page_url_is_ignored(self):
+        with open(self.index, "w") as f:
+            json.dump({"stories": {"AB-1": {"url": "nope"}, "AB-2": "x"}}, f)
+        self.assertEqual(self.resolve("AB-1")[0], 3)
+        self.assertEqual(self.resolve("AB-2")[0], 3)
+
+    def test_an_unwritable_index_never_fails_the_read(self):
+        env = dict(os.environ, LC_STORY_INDEX=os.path.join(self.tmp.name, "no", "such", "dir", "i.json"))
+        code, out = self.run_ids("find", self.page([row("AB-1")]), "--id", "AB-1", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("AB-1\t"), out)
+        self.assertIn("not updated", self.stderr)
+
+    def test_outside_a_git_repo_there_is_no_index(self):
+        env = {k: v for k, v in os.environ.items() if k != "LC_STORY_INDEX" and not k.startswith("GIT_")}
+        env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(self.tmp.name)
+        code, out = self.run_ids("find", self.page([row("AB-1")]), "--id", "AB-1", env=env, cwd=self.tmp.name)
+        self.assertEqual(code, 0, out)
+        code, out = self.resolve("AB-1", env=env, cwd=self.tmp.name)
+        self.assertEqual(code, 3, out)
+        self.assertIn("no git repo", out)
+
+    def test_inside_a_git_repo_it_lives_in_the_git_dir_shared_by_subdirectories(self):
+        repo = os.path.join(self.tmp.name, "repo")
+        os.makedirs(os.path.join(repo, "sub"))
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        env = {k: v for k, v in os.environ.items() if k != "LC_STORY_INDEX" and not k.startswith("GIT_")}
+        self.run_ids("list", self.page([row("AB-1")]), env=env, cwd=repo)
+        self.assertTrue(os.path.isfile(os.path.join(repo, ".git", "lc-story-index.json")))
+        self.assertEqual(self.resolve("AB-1", env=env, cwd=os.path.join(repo, "sub"))[0], 0)
+
+
+class SkillText(unittest.TestCase):
+    """LC-34: the commands that resolve one story try the index, check what they fetch,
+    and keep the view read as the fallback. A skill that loses any of the three either
+    pays for the 12k query schema again, trusts a stale entry, or fails on a miss."""
+
+    def skill(self, name):
+        with open(os.path.join(REPO, "plugins", "lc", "skills", name, "SKILL.md")) as f:
+            return f.read()
+
+    def test_start_and_release_resolve_first_verify_and_fall_back(self):
+        for name in ("start", "release"):
+            text = self.skill(name)
+            with self.subTest(skill=name):
+                self.assertIn("ids.py resolve --id", text)
+                self.assertRegex(text, r"(?i)do not load `notion-query-data-sources`")
+                self.assertIn("**Story ID** property is exactly", text)
+                self.assertIn("`stories.dataSource`", text)
+                self.assertIn("On exit 3" if name == "release" else "**Exit 3", text)
+                self.assertIn("**`views.open`** in view mode", text)
+                self.assertIn("ids.py find <page files...> --id <ID>", text)
+                # The index comes before the read it replaces.
+                self.assertLess(text.index("ids.py resolve"), text.index("**`views.open`**"))
+
+    def test_next_records_what_it_reads(self):
+        self.assertIn("ids.py remember", self.skill("next"))
 
 
 if __name__ == "__main__":
