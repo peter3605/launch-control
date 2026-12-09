@@ -17,6 +17,24 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
+## 0.19.0 — 2026-12-09
+
+**`/lc:done` merges on one check, `ci-gate`, in every repo that has it.** (LC-B19)
+
+- **Why.** Each repo splits its CI differently and path-filters it differently, so
+  `/lc:done` had to work out from each repo's own mix of checks whether a PR was
+  green, and say whether an empty rollup was the by-design kind.
+- **New kit: `kits/ci-gate/`.** One workflow, copied unchanged into each repo. Its
+  job is named exactly `ci-gate`. It waits for every other workflow that ran on the
+  PR's head commit and fails if any did not succeed. It has no path filter, so it
+  always reports. A workflow whose filter excluded the diff has no run, and the gate
+  passes without it rather than going missing.
+- **`/lc:done` step 10.** Where the base branch has `.github/workflows/ci-gate.yml`,
+  `ci-gate` is the verdict, and its absence is a refusal. Repos without the gate are
+  read as before.
+- This repo runs the gate itself. `tests/test_ci_gate.py` runs the gate's program
+  out of the YAML, and the mutation guard breaks its verdict four ways.
+
 ## 0.18.0 — 2026-12-09
 
 **`/lc:doctor` holds the text every session loads to what the plugin does not already say.** (LC-33)

@@ -31,6 +31,7 @@ BOARDCHECK = os.path.join("plugins", "lc", "skills", "doctor", "boardcheck.py")
 DOCTOR = os.path.join("plugins", "lc", "skills", "doctor", "doctor.py")
 PLAN = os.path.join("plugins", "lc", "skills", "plan", "plan.py")
 IDS = os.path.join("plugins", "lc", "skills", "doctor", "ids.py")
+CI_GATE = os.path.join("plugins", "lc", "kits", "ci-gate", "ci-gate.yml")
 
 # (name, exact source to replace, replacement, what it breaks)
 MUTATIONS = [
@@ -193,6 +194,40 @@ BOARD_MUTATIONS = [
         "an ID on an unread page would be handed out again, and its dependents missed",
         "tests.test_ids",
     ),
+    (
+        "ci_gate_passes_while_a_workflow_is_still_running",
+        CI_GATE,
+        '              if any(r["status"] != "completed" for r in counted):\n'
+        '                  return "wait", lines\n',
+        "",
+        "/lc:done would merge on a gate that never waited for the tests",
+        "tests.test_ci_gate.Verdict",
+    ),
+    (
+        "ci_gate_counts_the_oldest_run_of_a_workflow",
+        CI_GATE,
+        'run["run_number"] > latest[wid]["run_number"]',
+        'run["run_number"] < latest[wid]["run_number"]',
+        "a fixed and re-pushed failure would stay red, and a new failure would read green",
+        "tests.test_ci_gate.Verdict",
+    ),
+    (
+        "ci_gate_counts_its_own_stale_runs",
+        CI_GATE,
+        "                  if wid == own_workflow_id:\n"
+        "                      continue\n",
+        "",
+        "the gate would wait on itself until it timed out",
+        "tests.test_ci_gate.Verdict",
+    ),
+    (
+        "ci_gate_exits_0_on_a_failure",
+        CI_GATE,
+        "                  sys.exit(1)\n",
+        "",
+        "a red workflow would be reported in the log and still turn the gate green",
+        "tests.test_ci_gate.Loop",
+    ),
 ]
 
 
@@ -238,7 +273,8 @@ class MutationGuard(unittest.TestCase):
     def test_the_unmutated_tree_passes_init_plan_and_doctor(self):
         with tempfile.TemporaryDirectory() as tmp:
             build_tree(tmp)
-            for module in ("tests.test_init", "tests.test_plan", "tests.test_doctor", "tests.test_ids"):
+            for module in ("tests.test_init", "tests.test_plan", "tests.test_doctor", "tests.test_ids",
+                           "tests.test_ci_gate.Verdict", "tests.test_ci_gate.Loop"):
                 r = run_suite(tmp, module)
                 self.assertEqual(r.returncode, 0,
                                  f"{module} must pass on the copied tree before mutations mean anything:\n{r.stderr}")
