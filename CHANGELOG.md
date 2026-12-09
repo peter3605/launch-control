@@ -17,6 +17,20 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
+## 0.17.1 — 2026-12-09
+
+**`/lc:doctor` reads the board's views again.** (LC-34)
+
+- **Why.** Notion's fetch tool stopped wrapping view URLs in `{{...}}`, and the
+  schema check only accepted the wrapped form. Every database fetch then read as
+  truncated, so `/lc:doctor` exited 1 in every repo, on every board, whatever the
+  board's state. Found while verifying LC-34's own `/lc:doctor` criterion.
+- **Fix.** The parser accepts both forms. The test fixtures now emit the shape the
+  tool returns today, so a suite run would have caught it; a separate test keeps the
+  old braced shape reading the same.
+
+---
+
 ## 0.17.0 — 2026-12-09
 
 **`/lc:start` and `/lc:release` find their story with a `fetch`, and no longer load the

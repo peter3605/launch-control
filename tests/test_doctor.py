@@ -79,6 +79,40 @@ def blocks_only(fetch_path, tmp, name, cut=None):
     return path
 
 
+class LegacyFetchShape(unittest.TestCase):
+    """LC-34: the fetch tool stopped wrapping view URLs in {{...}}, and a parser that
+    required the braces made the schema check fail on every board. The fixtures now
+    emit the bare form; this keeps the braced form, as older saved fetches hold it,
+    reading the same."""
+
+    def test_braced_and_bare_view_urls_read_the_same(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = doctor(Board(), tmp, blocks=True)
+        self.assertEqual(bare.returncode, 0, bare.stdout)
+
+        class Braced(Board):
+            def write(self, tmp, saved=False):
+                out = super().write(tmp, saved)
+                for path in out[1:]:
+                    with open(path) as f:
+                        data = json.load(f)
+                    res = data if isinstance(data, dict) else json.loads(data[0]["text"])
+                    res["text"] = re.sub(r'<view url="(view://[0-9a-f-]+)">', r'<view url="{{\1}}">', res["text"])
+                    assert "<view url=\"view://" not in res["text"]
+                    with open(path, "w") as f:
+                        json.dump(res if isinstance(data, dict) else [{"type": "text", "text": json.dumps(res)}], f)
+                return out
+
+        for saved in (False, True):
+            with self.subTest(saved=saved), tempfile.TemporaryDirectory() as tmp:
+                _, stories, _ = Braced().write(tmp, saved)
+                with open(stories) as f:
+                    self.assertIn("{{view://", f.read())  # the Stories fetch really is braced
+                r = doctor(Braced(), tmp, saved=saved)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertEqual(r.stdout.count("FAIL"), 0, r.stdout)
+
+
 class InlineInput(unittest.TestCase):
     """LC-B15: nothing inline is re-typed whole. Each short form is checked loudly."""
 
