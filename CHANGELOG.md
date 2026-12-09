@@ -17,6 +17,40 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
+## 0.16.0 — 2026-12-07
+
+**The view reads whose rows land in context ask only for the fields they use.** (LC-31)
+
+- **Why.** View mode returns every property of every row unless `filter_properties`
+  names some. Measured on a live board, a full Stories row is about 2,900 characters,
+  mostly Done when, Notes and traps and Last session; the same row with Story ID,
+  Status and Blocked by is about 160. Commands that read rows themselves were carrying
+  all of it into the conversation to use two or three fields.
+- **`/lc:next`** reads `next`, its `road` fallback and another project's `ready` with
+  only the fields it ranks and checks by, then `fetch`es the one story it presents for
+  its Done when and Notes and traps. The `road` fallback, on a board from before
+  0.10.0, was the costliest read the command could make.
+- **`/lc:status`** names fields for every view it reads, takes this repo's next three
+  Ready stories from `views.next` with `page_size` 3 rather than paging the shared
+  `ready` view, takes only the first two rows of `yourTurn`, and reads `road` with
+  Type and Status for the launch-blocker count it reports.
+- **`/lc:reconcile`** reads `open` without Last session, the longest field on any
+  worked story, and `fetch`es a story's page before writing its Last session so what
+  is there is kept.
+- **`/lc:doctor`**'s one-row checks of the shared views ask for Story ID alone, and its
+  `next` read for Story ID and Status. **`/lc:plan`**'s per-story re-read of the new
+  project's road asks for Story ID and Status.
+- **Deliberately unchanged:** the reads that feed `ids.py`, `mine.py` or `doctor.py`
+  from a large view - `dependents` in `/lc:done` and `/lc:reconcile`, the `board` read
+  in `/lc:plan`, `road` in `/lc:groom` and `/lc:doctor`, and `yourTurn` in `/lc:mine`.
+  In full such a page is over the client's output limit and is saved to a file the
+  script reads for free; slimmed, it comes back inline and every row would have to be
+  re-typed for the script, about 3.5k output tokens for `dependents` and 9k for
+  `yourTurn`. Each of those reads now says so in one line.
+- **`tests/test_view_fields.py`** fails if a slimmed read loses its field list, names
+  a property that is not in `board.json`, asks for a long text field it does not print,
+  or if one of the large script-fed reads is slimmed or loses its reason.
+
 ## 0.15.0 — 2026-11-15
 
 **A session can drop a bound story without shipping it.** (LC-B17)

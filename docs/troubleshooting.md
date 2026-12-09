@@ -360,6 +360,16 @@ loudly (LC-B15):
 Do not try to force results onto disk by changing `page_size`. Whether a result is
 saved depends on the client, not on the plugin.
 
+The same limit is why some reads ask for every property and others do not (LC-31).
+A full Stories row is about 2,900 characters; with only Story ID, Status and Blocked
+by it is about 160. Where the model reads the rows itself - `/lc:next`, `/lc:status`,
+`/lc:reconcile`'s `open` read, `/lc:doctor`'s one-row checks and `/lc:plan`'s road
+re-read - the read names its fields with `filter_properties`. Where a script reads a
+large view - `dependents`, `board`, `road` for ID allocation, `yourTurn` - the read
+asks for every property on purpose: in full the page is saved to a file the script
+reads for free, while slimmed it comes back inline and every row has to be re-typed
+in the short forms above. `tests/test_view_fields.py` holds both sides.
+
 ## Setup and migration scripts
 
 **`install.sh` prints a message and exits 2.** That is correct and deliberate. It
