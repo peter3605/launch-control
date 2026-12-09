@@ -137,8 +137,12 @@ def parse_views(text):
 
     Loud on anything short of a whole block: an opened <view> with no matching
     close, or a body that is not a JSON object, is a ValueError. A truncated copy of
-    an inline result must not read as a board with one view fewer."""
-    found = re.findall(r'<view url="\{\{view://([0-9a-f-]+)\}\}">\s*(.*?)\s*</view>', text, re.S)
+    an inline result must not read as a board with one view fewer.
+
+    The fetch tool has written the URL both as "view://<id>" (current) and as
+    "{{view://<id>}}" (until late 2026); either is read, so a change in that
+    wrapping cannot make every board unreadable again."""
+    found = re.findall(r'<view url="(?:\{\{)?view://([0-9a-f-]+)(?:\}\})?">\s*(.*?)\s*</view>', text, re.S)
     opened = len(re.findall(r"<view url=", text))
     if opened != len(found):
         raise ValueError(f"{opened} <view> block(s) opened but {len(found)} closed - truncated?")

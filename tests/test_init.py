@@ -122,23 +122,25 @@ def view_config(v, board, project_url=None):
 
 
 def fetch_text(title, db, ds_uuid, schema, views):
-    parts = [f'<database url="{{{{https://www.notion.so/{db}}}}}">',
+    # The shape the fetch tool returns today: bare URLs. Until late 2026 it wrapped
+    # each in {{...}}; test_doctor's LegacyFetchShape keeps that form passing too.
+    parts = [f'<database url="https://www.notion.so/{db}">',
              f"The title of this Database is: {title}",
-             "<data-sources>", f'<data-source url="{{{{collection://{ds_uuid}}}}}">',
+             "<data-sources>", f'<data-source url="collection://{ds_uuid}">',
              "<data-source-state>",
              json.dumps({"name": title, "url": f"collection://{ds_uuid}", "schema": schema}, indent=2),
              "</data-source-state>", "</data-source>", "</data-sources>"]
     if views:
         parts.append("<views>")
         for vid, cfg in views.items():
-            parts += [f'<view url="{{{{view://{dashed(vid)}}}}}">', json.dumps(cfg, indent=2), "</view>"]
+            parts += [f'<view url="view://{dashed(vid)}">', json.dumps(cfg, indent=2), "</view>"]
         parts.append("</views>")
     parts.append("</database>")
     return "\n".join(parts)
 
 
 def view_fetch_text(vid, cfg):
-    return f'<view url="{{{{view://{dashed(vid)}}}}}">\n{json.dumps(cfg, indent=2)}\n</view>'
+    return f'<view url="view://{dashed(vid)}">\n{json.dumps(cfg, indent=2)}\n</view>'
 
 
 def fetch_result(title, text):
