@@ -43,8 +43,8 @@ def load():
 OWN = 99
 
 
-def run(wid, number, status="completed", conclusion="success", name=None):
-    return {"workflow_id": wid, "run_number": number, "status": status,
+def run(wid, number, status="completed", conclusion="success", name=None, event="pull_request"):
+    return {"workflow_id": wid, "run_number": number, "status": status, "event": event,
             "conclusion": conclusion if status == "completed" else None,
             "name": name or "wf%d" % wid, "html_url": "https://x/%d/%d" % (wid, number)}
 
@@ -94,6 +94,22 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.state([run(1, 1), run(1, 2, conclusion="failure")]), "fail")
         self.assertEqual(self.state([run(1, 1), run(1, 2, status="queued")]), "wait")
 
+    def test_push_runs_count_too(self):
+        # A repo whose CI runs on push alone lands it on the PR's head commit.
+        self.assertEqual(self.state([run(1, 1, event="push", conclusion="failure")]), "fail")
+        self.assertEqual(self.state([run(1, 1, event="push", status="in_progress")]), "wait")
+        self.assertEqual(self.state([run(1, 1, event="push")]), "pass")
+
+    def test_a_newer_run_on_another_event_does_not_hide_a_failure(self):
+        self.assertEqual(self.state([run(1, 1, event="push", conclusion="failure"),
+                                     run(1, 2, event="pull_request")]), "fail")
+
+    def test_other_events_are_not_counted(self):
+        # An on-demand dispatch or a schedule on the same commit is not this PR's CI.
+        for e in ("workflow_dispatch", "schedule", "workflow_run", "pull_request_target"):
+            with self.subTest(event=e):
+                self.assertEqual(self.state([run(1, 1), run(2, 1, event=e, status="queued")]), "pass")
+
     def test_the_report_names_every_counted_run(self):
         _, lines = self.verdict([run(1, 1, name="tests"), run(2, 1, conclusion="failure", name="ios"),
                                  run(OWN, 1, name="ci-gate")], OWN)
@@ -133,7 +149,7 @@ class Loop(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 3)
         self.assertIn("head_sha=abc123", calls[1])
-        self.assertIn("event=pull_request", calls[1])
+        self.assertNotIn("event=", calls[1])
         self.assertIn("1 workflow(s) succeeded", out)
 
     def test_fails_with_exit_1(self):
@@ -146,7 +162,7 @@ class Loop(unittest.TestCase):
         code, out, calls = self.drive([[run(OWN, 1, status="in_progress")]])
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 2)
-        self.assertIn("path filter excluded this diff", out)
+        self.assertIn("no other workflow ran on this commit", out)
 
 
 class Install(unittest.TestCase):

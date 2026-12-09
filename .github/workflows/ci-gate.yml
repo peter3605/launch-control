@@ -8,6 +8,9 @@ name: ci-gate
 # Launch Control kit (plugins/lc/kits/ci-gate). Copy this file unchanged into
 # .github/workflows/ci-gate.yml; the kit's README says why each choice is here.
 #
+# It counts runs from `pull_request` and from `push`: a repo whose CI runs on
+# push alone still lands those runs on the PR's head commit.
+#
 # Why its own workflow and not a job inside the repo's CI with `needs:`:
 #  - `needs:` cannot reach a job in another workflow, and most repos split CI
 #    across several.
@@ -46,27 +49,31 @@ jobs:
           GRACE = 15  # seconds for every workflow's run to be created
           POLL = 20   # seconds between looks; the runner idles in between
           OK = {"success", "skipped", "neutral"}
+          EVENTS = {"pull_request", "push"}
 
 
           def verdict(runs, own_workflow_id):
               """('pass' | 'fail' | 'wait', report lines) for one commit's runs.
 
-              The newest run of each workflow is the one that counts: a reopened
-              PR, or a re-push of the same commit, leaves older runs behind.
+              The newest run of each workflow, per event, is the one that counts:
+              a reopened PR, or a re-push of the same commit, leaves older runs
+              behind. Per event, so a failed push run is not hidden by a newer
+              pull_request run of the same workflow.
               """
               latest = {}
               for run in runs:
-                  wid = run["workflow_id"]
-                  if wid == own_workflow_id:
+                  if run["workflow_id"] == own_workflow_id or run["event"] not in EVENTS:
                       continue
-                  if wid not in latest or run["run_number"] > latest[wid]["run_number"]:
-                      latest[wid] = run
-              counted = sorted(latest.values(), key=lambda r: r["name"])
+                  key = (run["workflow_id"], run["event"])
+                  if key not in latest or run["run_number"] > latest[key]["run_number"]:
+                      latest[key] = run
+              counted = sorted(latest.values(), key=lambda r: (r["name"], r["event"]))
               lines = []
               for run in counted:
                   done = run["status"] == "completed"
-                  lines.append("%-28s %-12s %s" % (
-                      run["name"], run["conclusion"] if done else run["status"], run["html_url"]))
+                  lines.append("%-28s %-12s %-12s %s" % (
+                      run["name"], run["event"], run["conclusion"] if done else run["status"],
+                      run["html_url"]))
               if any(r["status"] == "completed" and r["conclusion"] not in OK for r in counted):
                   return "fail", lines
               if any(r["status"] != "completed" for r in counted):
@@ -93,7 +100,7 @@ jobs:
 
           def main():
               own = get("actions/runs/" + os.environ["GITHUB_RUN_ID"])["workflow_id"]
-              query = "actions/runs?event=pull_request&per_page=100&head_sha=" + os.environ["HEAD_SHA"]
+              query = "actions/runs?per_page=100&head_sha=" + os.environ["HEAD_SHA"]
               time.sleep(GRACE)
               shown = None
               while True:
@@ -109,7 +116,8 @@ jobs:
                   print("ci-gate: FAIL - a workflow above did not succeed.")
                   sys.exit(1)
               if not lines:
-                  print("ci-gate: pass - every workflow's path filter excluded this diff.")
+                  print("ci-gate: pass - no other workflow ran on this commit: path filters"
+                        " excluded the diff, or none runs on a pull request or push.")
               else:
                   print("ci-gate: pass - %d workflow(s) succeeded." % len(lines))
 

@@ -25,15 +25,15 @@ request raises `timeout-minutes`; nothing else is meant to be edited.
 
 On every pull request, with no path filter, it waits 15 seconds for every
 workflow's run to be created. Then it polls the Actions API for the runs on the PR's
-head commit, ignoring its own workflow and counting only the newest run of each
-other workflow:
+head commit. It counts `pull_request` and `push` runs, ignores its own workflow,
+and takes only the newest run of each other workflow per event:
 
 | Other runs | `ci-gate` |
 |---|---|
 | any concluded other than `success`, `skipped` or `neutral` | fails at once, naming it |
 | any still queued or running | waits |
 | all succeeded | passes, listing them |
-| none at all | passes: every workflow's path filter excluded the diff |
+| none at all | passes: path filters excluded the diff, or nothing runs on a PR or push |
 
 ## Why it is its own workflow
 
@@ -46,8 +46,11 @@ other workflow:
 
 ## What it does not see
 
-- Workflows triggered by anything other than `pull_request`, such as
-  `pull_request_target`, `push` or `schedule`.
+- Runs from any event but `pull_request` and `push`, such as `workflow_dispatch`,
+  `schedule` or `pull_request_target`. An on-demand suite dispatched on the
+  branch is not waited on.
+- A repo with no workflow on `pull_request` or `push` at all. Its gate passes on
+  nothing, so install the kit only where CI exists.
 - Checks and statuses from outside GitHub Actions. `/lc:done` still stops on a
   failed one of those.
 

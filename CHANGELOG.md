@@ -33,7 +33,7 @@ enforces it; see [CONTRIBUTING.md](CONTRIBUTING.md).
   `ci-gate` is the verdict, and its absence is a refusal. Repos without the gate are
   read as before.
 - This repo runs the gate itself. `tests/test_ci_gate.py` runs the gate's program
-  out of the YAML, and the mutation guard breaks its verdict four ways.
+  out of the YAML, and the mutation guard breaks its verdict five ways.
 
 ## 0.18.0 — 2026-12-09
 
