@@ -4,7 +4,7 @@ description: Check this repo's Launch Control config and board scoping for regre
 argument-hint: [repo path, optional]
 ---
 
-Check that this repo's Launch Control setup still works. Every check here is a failure that actually happened and stayed invisible until someone tripped on it: view keys that vanished from one repo, a `baseBranch` of `main` in a repo whose default is `master`, notices naming finished stories as if they were still in flight, one Story ID on two rows, and a board provisioned by an older plugin whose properties or view filters no longer match `board.json`.
+Check that this repo's Launch Control setup still works. Every check here is a failure that actually happened and stayed invisible until someone tripped on it: view keys that vanished from one repo, a `baseBranch` of `main` in a repo whose default is `master`, notices naming finished stories as if they were still in flight, a notice repeating `git.notes` word for word, a CLAUDE.md Launch Control section grown past 15 lines with text the plugin already carries, one Story ID on two rows, and a board provisioned by an older plugin whose properties or view filters no longer match `board.json`.
 
 The checks live in `doctor.py`, in this skill's base directory. It sets the exit code, so the verdict is the script's, not yours. It cannot reach Notion, so you query the views and hand it the results.
 

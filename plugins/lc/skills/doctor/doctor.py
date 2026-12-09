@@ -123,6 +123,58 @@ def load_result(path, what="saved view result"):
     return data
 
 
+CLAUDE_MD_MAX_LINES = 15
+REPEAT_WORDS = 8
+
+
+def words(text):
+    return re.findall(r"[a-z0-9]+(?:['.][a-z0-9]+)*", (text or "").lower())
+
+
+def repeated_run(a, b, n=REPEAT_WORDS):
+    """The first run of n words that a and b share, or "" - a pasted copy, not a paraphrase."""
+    wb = words(b)
+    runs = {tuple(wb[i:i + n]) for i in range(len(wb) - n + 1)}
+    wa = words(a)
+    for i in range(len(wa) - n + 1):
+        if tuple(wa[i:i + n]) in runs:
+            return " ".join(wa[i:i + n])
+    return ""
+
+
+def claude_md_section(path):
+    """(first line number, line count) of CLAUDE.md's Launch Control section, or None.
+
+    The section runs from a heading naming Launch Control to the next heading at the
+    same or a higher level, or a `---` rule; trailing blank lines are not counted."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (FileNotFoundError, IsADirectoryError, UnicodeDecodeError):
+        return None
+    fence = False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"(#{1,6})\s+.*launch control", line, re.I)
+        if not m:
+            continue
+        level, end, inner = len(m.group(1)), len(lines), False
+        for j in range(i + 1, len(lines)):
+            if lines[j].lstrip().startswith("```"):
+                inner = not inner
+            if inner:
+                continue
+            h = re.match(r"(#{1,6})\s", lines[j])
+            if (h and len(h.group(1)) <= level) or lines[j].strip() == "---":
+                end = j
+                break
+        while end > i + 1 and not lines[end - 1].strip():
+            end -= 1
+        return i + 1, end - i
+    return None
+
+
 def notion_id(url):
     """The 32-hex database id in a notion.so URL, dashes stripped."""
     path = (url or "").split("?", 1)[0].replace("-", "")
@@ -519,6 +571,34 @@ def main():
             ok(f"{label} also names open stories, which is fine: {', '.join(still_open)}")
     if clean:
         ok("no notice names a finished story")
+
+    # A notice is read at session start; git.notes is read by /lc:done when it ships.
+    # A passage pasted into both is read twice, and the copies drift apart.
+    notes = (local.get("git") if isinstance(local.get("git"), dict) else g).get("notes")
+    for label, text in (("launch-control.json notice", cfg.get("notice")),
+                        ("launch-control.local.json notice", local.get("notice"))):
+        shared = repeated_run(text, notes)
+        if shared:
+            fail(f"{label} repeats git.notes (\"{shared}...\") - keep it in one of the two")
+    if not repeated_run(cfg.get("notice"), notes) and not repeated_run(local.get("notice"), notes):
+        ok("no notice repeats git.notes")
+
+    # ------------------------------------------------------------- CLAUDE.md
+    print("\nCLAUDE.md")
+    # The plugin's skills and SessionStart hook carry the commands and the general
+    # rules. A hand-written copy in CLAUDE.md loads into every session in the repo,
+    # board or not, and goes stale the next time the plugin changes.
+    section = claude_md_section(os.path.join(repo, "CLAUDE.md"))
+    if section is None:
+        ok("no Launch Control section in CLAUDE.md")
+    else:
+        start, n = section
+        if n > CLAUDE_MD_MAX_LINES:
+            fail(f"CLAUDE.md's Launch Control section (line {start}) is {n} lines, over {CLAUDE_MD_MAX_LINES} - "
+                 "keep where work is tracked, the prefix and what is true only of this repo; "
+                 "the plugin already says the rest")
+        else:
+            ok(f"CLAUDE.md's Launch Control section is {n} lines")
 
     print()
     if failures:
