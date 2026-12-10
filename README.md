@@ -475,6 +475,12 @@ copy, privacy manifest and labels, screenshots, App Review sign-in, the APNs key
 that must survive an update, and the signed archive itself. The waits Apple sets are
 already `/lc:plan`'s external clocks and are not repeated there.
 
+**[`plugins/lc/kits/ci-gate/`](plugins/lc/kits/ci-gate/README.md)** gives every repo
+the same merge contract without making their CI alike. It is one workflow, copied
+unchanged into each repo. Its job, named exactly `ci-gate`, waits for every other
+workflow on the PR and fails if any did not succeed. `/lc:done` merges on that one
+check. It is also the check you would require the day branch protection is on.
+
 ## If you have hooks of your own
 
 The plugin ships its two hooks in `plugins/lc/hooks/hooks.json`. What happens when
@@ -534,7 +540,7 @@ opening a PR. See [`docs/config-reference.md`](docs/config-reference.md).
 
 ## Status
 
-v0.18.0: pre-1.0, extracted from a working setup that manages five projects. The
+v0.19.0: pre-1.0, extracted from a working setup that manages five projects. The
 board is provisioned by `/lc:init`; projects on it are provisioned by `/lc:plan`.
 
 What this is *not* is a tracker for the steps inside a story. Keep those wherever

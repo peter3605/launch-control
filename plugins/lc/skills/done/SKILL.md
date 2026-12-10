@@ -34,13 +34,15 @@ Otherwise:
 7. **Push and open a PR** against `baseBranch`. The PR body should carry the story ID, its **Done when** word for word, and what you did to satisfy it — so the PR is reviewable by someone who has not read the story.
 8. **Run any `extraChecks` whose `when` matches** — and read the `when` literally. These are deliberately narrow because they are expensive. If a check's `when` says *before the release build*, that does not mean *on every PR*. Do not widen it to be thorough.
    - **Minutes are a budget.** Before triggering anything on an expensive runner, or re-running a failed job more than once, say what it will cost and why it is worth it. If a run can wait, let it.
-9. **Wait for CI**, up to `ciTimeoutMinutes`.
+9. **Wait for CI**, up to `ciTimeoutMinutes`. In a repo with the gate (step 10), wait for the `ci-gate` check: it finishes last, because it waits for every other workflow.
 
 ## 3. Merge — deliberately, not with `--auto`
 
 **Do not use `gh pr merge --auto`.** It delegates the decision to branch protection, and a repo without branch protection will merge immediately regardless of what the checks say. Branch protection on private repos requires a paid GitHub plan, so assume it is absent unless you have confirmed otherwise. Evaluate the rollup yourself:
 
-10. Read the actual conclusions (`gh pr view <n> --json statusCheckRollup`, or `gh pr checks <n>`). Merge only if **every** check concluded successfully.
+10. Read the actual conclusions (`gh pr view <n> --json statusCheckRollup`, or `gh pr checks <n>`).
+    - **If `<baseBranch>` has `.github/workflows/ci-gate.yml`, the check named exactly `ci-gate` is the verdict.** It is the plugin's `kits/ci-gate/` kit: it waits for every workflow that ran on the PR's head commit and fails if any did not succeed. Merge only if `ci-gate` concluded `success`. If it is **absent** from the rollup, refuse: the gate always reports, so a missing one means it did not run. If it failed, its log names the workflow that did; read that run's conclusion, and apply the billing and zero-step bullets below. When it passes, its log lists every workflow it waited on, or says the path filters excluded the whole diff. Quote that list as your answer to "which workflows ran". A check from outside GitHub Actions is the one thing the gate does not see, so stop on any such check that failed. The rest of this step's bullets are for repos without the gate.
+    - **Without the gate, merge only if every check concluded successfully.** Say that this repo has no `ci-gate.yml` and that the kit would replace this reading.
     - **If zero checks ran, refuse to merge.** An empty rollup is not a pass. The one exception is a workflow whose `paths-ignore` excludes everything in the diff *by design* — confirm that with `git diff --name-only <baseBranch>...HEAD` and say that is what you did. If a single covered file is in the diff and the rollup is still empty, that is the accident case: refuse.
     - **Say which workflows ran, and whether they cover this diff.** Path-filtered workflows mean a green rollup can mean "the checks that test this change never ran." A PR touching only scripts or config can pass on a secret-scan job alone; that is not validation of an application change. Name what ran before you merge on it.
     - A `skipped` required check is not a pass either. Say which check was skipped and why you think it is safe, or stop.
